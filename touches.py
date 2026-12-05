@@ -25,7 +25,7 @@ CHANNELS = ("wa", "tg", "max", "manual")
 DEFAULT_SETTINGS = {"follow_up_days": 2, "max_touches": 3}
 _WRITTEN = {"sent", "replied", "call", "client", "refused"}  # этим компаниям уже писали
 _KEEP_ON_TOUCH = {"replied", "call", "client"}  # повторное сообщение не откатывает их в «Написали»
-_META = ("niche", "city", "verdict")  # снимок на момент касания — для статистики
+_META = ("niche", "city", "verdict", "profile", "variant")  # снимок на момент касания — для статистики
 
 
 def _now():

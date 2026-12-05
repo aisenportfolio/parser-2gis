@@ -52,6 +52,9 @@ a:hover{text-decoration:underline}
 .vd.hot{background:#3a1d12;color:#ff9b62;border:1px solid #7a3a1c}.vd.ok{background:#2f2a10;color:#f5d04b;border:1px solid #6b5c1c}
 .vd.low{background:#1b1f27;color:var(--mute);border:1px solid var(--line)}.vd.skip{background:#2a1416;color:var(--bad);border:1px solid #6b2a2e}
 .vd.none{background:#1b1f27;color:var(--mute);border:1px dashed var(--line)}
+.tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:8px;font-size:11px;font-weight:600;white-space:nowrap}
+.tag.new{background:#132a17;color:#6fdc8c;border:1px solid #2a5c34}.tag.appeared{background:#10233a;color:#7ab8ff;border:1px solid #24496e}
+.prof{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:8px;font-size:11px;color:var(--mute);border:1px solid var(--line)}
 .why{margin:6px 0 0;padding-left:16px;font-size:12px;color:#c7cdda}.why li{margin:1px 0}
 details{margin-top:6px;font-size:12px}summary{cursor:pointer;color:#a99cff}
 .qt{border-left:2px solid #7a3a1c;padding:3px 0 3px 8px;margin:5px 0;color:#c7cdda}.qt.red{border-color:var(--bad)}
@@ -67,9 +70,21 @@ details{margin-top:6px;font-size:12px}summary{cursor:pointer;color:#a99cff}
 .sbtn.wa{background:#12301f;color:#3ecf8e;border-color:#1f5c43}
 .sbtn.tg{background:#0f2433;color:#5ab8f5;border-color:#1d4a66}
 .sbtn.max{background:#22183a;color:#c49bff;border-color:#4b3576}
+.sbtn.demo{background:#2e2410;color:#f5c66b;border-color:#6b5222}
 .tinfo{font-size:12px;color:var(--ok)}
 .tinfo.end{color:var(--mute)}
-#today{white-space:nowrap}
+#today,#statsBtn{white-space:nowrap}
+#statsBtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.queue{margin-top:8px;font-size:12px;display:none}.queue div{padding:3px 6px;border-radius:6px;margin:2px 0;display:flex;gap:6px}
+.queue .st{width:16px;text-align:center}.queue .running{background:#1b2333}.queue .done{cursor:pointer}.queue .done:hover{background:#1b1f27}
+.queue .error,.queue .error .mute{color:var(--bad)}.queue .skipped{opacity:.55}
+#stats{display:none}.cards{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.card{background:#151821;border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:110px}
+.card b{display:block;font-size:22px}.card span{color:var(--mute);font-size:12px}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.sgrid h4{margin:0 0 6px;font-size:13px;color:var(--mute);font-weight:600}
+.sgrid td,.sgrid th{padding:5px 8px}.sgrid td.n,.sgrid th.n{text-align:right;white-space:nowrap}
+.rate{display:inline-block;height:6px;border-radius:3px;background:var(--acc);vertical-align:middle;margin-right:6px}
 #today.on{background:var(--acc);border-color:var(--acc);color:#fff}
 #today b{display:inline-block;min-width:18px;margin-left:4px;padding:0 5px;border-radius:9px;background:#3a1d12;color:#ff9b62;font-size:12px}
 #today b:empty{display:none}
@@ -99,9 +114,10 @@ body{user-select:text;-webkit-user-select:text}
   <section>
     <h3>Новый сбор</h3>
     <label>Город (любой в России)</label>
-    <input id="city" list="cities" placeholder="Например: Якутск">
+    <input id="city" list="cities" placeholder="Например: Якутск" title="Можно несколько через запятую: Барнаул, Бийск, Новосибирск">
     <label>Ниша (как в поиске 2ГИС)</label>
-    <input id="niche" list="niches" placeholder="Например: автомойка">
+    <input id="niche" list="niches" placeholder="Например: автомойка" title="Можно несколько через запятую: детейлинг, натяжные потолки">
+    <div class="mute" style="margin-top:4px">Можно несколько городов и ниш через запятую — соберу все пары по очереди, по файлу на каждую. Можно оставить на ночь.</div>
     <div class="row">
       <div><label>Мин. рейтинг</label><input id="pr_rating" type="number" step="0.1" min="0" max="5" value="0"></div>
       <div><label>Мин. отзывов</label><input id="pr_reviews" type="number" min="0" value="0"></div>
@@ -114,6 +130,7 @@ body{user-select:text;-webkit-user-select:text}
     <div class="btns"><button id="run">Собрать</button><button id="stop" class="ghost" disabled>Стоп</button></div>
     <div class="bar"><i id="bar"></i></div>
     <div class="mute" id="pstat">Предфильтр по рейтингу/отзывам экономит время: карточки открываются только у подходящих.</div>
+    <div class="queue" id="queue"></div>
     <div class="captcha" id="captcha">2ГИС показал капчу — реши её в окне браузера, сбор продолжится сам.</div>
     <label>Лог</label>
     <div class="log" id="log"></div>
@@ -143,7 +160,9 @@ body{user-select:text;-webkit-user-select:text}
     <label class="chk"><input class="f_vd" type="checkbox" value="low" checked> ⚪ Мало поводов</label>
     <label class="chk"><input class="f_vd" type="checkbox" value="skip"> ⛔ Не тратить время</label>
     <label class="chk"><input id="f_hide_done" type="checkbox" checked> Скрыть, кому уже писали</label>
-    <label class="chk"><input id="f_pain" type="checkbox"> Только с жалобами на дозвон/запись</label>
+    <label class="chk"><input id="f_pain" type="checkbox"> Только с жалобами клиентов в отзывах</label>
+    <label class="chk"><input id="f_new" type="checkbox"> 🌱 Только недавно открывшиеся</label>
+    <label class="chk"><input id="f_appeared" type="checkbox"> 🆕 Только появившиеся с прошлого сбора</label>
     <label class="chk"><input id="f_lpr" type="checkbox"> Только с упоминанием ЛПР</label>
     <label class="chk"><input id="f_onebranch" type="checkbox"> Только без сетей (1 филиал)</label>
   </section>
@@ -152,13 +171,17 @@ body{user-select:text;-webkit-user-select:text}
 <div class="content">
   <div class="warnbox" id="nicheErr"></div>
   <div class="top">
+    <button id="statsBtn" class="ghost" title="Кому писали и кто ответил: по нише, городу, вердикту и тексту">📊 Статистика</button>
     <button id="today" class="ghost" title="Повторы, у которых подошёл срок, и первые сообщения 🔥 из всех сборов">📅 Сегодня<b id="todayN"></b></button>
     <select id="files"></select>
     <input id="q" placeholder="Поиск по названию/адресу">
-    <button id="csv" class="ghost">Скачать Excel (CSV)</button>
+    <button id="csv" class="ghost" title="Скачать таблицу для Excel">⬇ CSV</button>
+    <button id="nedit" class="ghost" title="Открыть niches.json: профили ниш, жалобы и тексты сообщений. Правки подхватываются сами — потом нажми ⟳">📝 Тексты</button>
+    <button id="nreload" class="ghost" title="Перечитать niches.json и пересчитать вердикты">⟳</button>
     <span class="count" id="count"></span>
   </div>
-  <table>
+  <div id="stats"></div>
+  <table id="tbl">
     <thead><tr>
       <th data-s="score">Кому писать</th><th data-s="name">Компания</th><th data-s="rating">Рейтинг</th><th data-s="reviews">Отзывы</th>
       <th data-s="negp">Негатив</th><th>Сайт</th><th>Связь</th><th data-s="lprn">ЛПР</th>
@@ -207,7 +230,7 @@ document.querySelectorAll(".seg").forEach(seg => {
   });
 });
 ["f_rating","f_reviews","f_neg","q"].forEach(id => $(id).addEventListener("input", render));
-["f_lpr","f_onebranch","f_hide_done","f_pain"].forEach(id => $(id).addEventListener("change", render));
+["f_lpr","f_onebranch","f_hide_done","f_pain","f_new","f_appeared"].forEach(id => $(id).addEventListener("change", render));
 document.querySelectorAll(".f_vd").forEach(el => el.addEventListener("change", render));
 document.querySelectorAll("th[data-s]").forEach(th => th.onclick = () => {
   const k = th.dataset.s; sort = {k, dir: sort.k === k ? -sort.dir : -1}; render();
@@ -226,27 +249,44 @@ $("run").onclick = async () => {
   };
   const r = await api("/api/run", body);
   if (r.error) return alert(r.error);
+  if (r.pairs > 1) toast(`В очереди ${r.pairs} сборов — пойдут по одному`);
   poll();
 };
 $("stop").onclick = () => api("/api/stop", {});
 
-let timer = null;
+let timer = null, doneSeen = 0;
+const QS = {waiting: ["⏳", "ждёт"], running: ["▶", "идёт"], done: ["✓", ""], stopped: ["■", "остановлен"], error: ["✗", "ошибка"], skipped: ["—", "пропущен"]};
+function showQueue(q) {
+  $("queue").style.display = q.length > 1 ? "block" : "none";
+  $("queue").innerHTML = q.map(x => `<div class="${x.state}" ${x.file ? `data-file="${esc(x.file)}" title="Открыть результат"` : x.error ? `title="${esc(x.error)}"` : ""}>
+    <span class="st">${QS[x.state][0]}</span><span>${esc(x.city)} · ${esc(x.niche)}</span>
+    <span class="mute">${x.file ? `${x.count} шт · 🔥 ${x.hot}${x.appeared ? " · 🆕 " + x.appeared : ""}` : QS[x.state][1]}</span></div>`).join("");
+}
+$("queue").onclick = e => { const d = e.target.closest("[data-file]"); if (d) { $("files").value = d.dataset.file; loadResult(d.dataset.file); } };
 async function poll() {
   clearTimeout(timer);
   const s = await api("/api/status");
+  showQueue(s.queue || []);
+  const doneNow = (s.queue || []).filter(x => x.file).length;
+  if (s.running && doneNow !== doneSeen) { doneSeen = doneNow; refreshFiles(); }  // готовые пары сразу видны в списке
   $("log").textContent = s.logs.join("\n"); $("log").scrollTop = 1e9;
   $("run").disabled = s.running; $("stop").disabled = !s.running;
   $("captcha").style.display = s.captcha ? "block" : "none";
   const p = s.progress || {};
   if (p.total) {
     $("bar").style.width = (100 * p.done / p.total) + "%";
-    $("pstat").textContent = p.stage === "search" ? `Поиск: страница ${p.done} из ${p.total}`
-      : p.stage === "sites" ? `Проверяю сайты: ${p.total}` : `Карточки: ${p.done} из ${p.total}` + (p.eta ? ` · осталось ~${Math.ceil(p.eta/60)} мин` : "");
+    $("pstat").textContent = (p.pairs > 1 ? `Сбор ${p.pair} из ${p.pairs} · ` : "") + (p.stage === "search" ? `Поиск: страница ${p.done} из ${p.total}`
+      : p.stage === "sites" ? `Проверяю сайты: ${p.total}` : `Карточки: ${p.done} из ${p.total}` + (p.eta ? ` · осталось ~${Math.ceil(p.eta/60)} мин` : ""));
   }
   if (s.running) timer = setTimeout(poll, 1200);
-  else { await loadFiles(s.last); }
+  else { doneSeen = 0; await loadFiles(s.last); }
 }
 
+async function refreshFiles() {
+  const list = await api("/api/results"), cur = $("files").value;
+  $("files").innerHTML = list.map(f => `<option value="${f.file}">${f.city} · ${f.niche} · ${f.count} шт · ${f.created}</option>`).join("");
+  if (cur) $("files").value = cur;
+}
 let started = false;
 async function loadFiles(select) {
   const list = await api("/api/results");
@@ -262,16 +302,49 @@ async function loadFiles(select) {
 }
 $("files").onchange = () => loadResult($("files").value);
 $("today").onclick = () => loadToday();
+$("statsBtn").onclick = () => loadStats();
+const VDS = {hot: "🔥 Писать первым", ok: "🟡 Можно писать", low: "⚪ Мало поводов", skip: "⛔ Не тратить время"};
+async function loadStats() {
+  const st = await api("/api/stats"), t = st.total;
+  $("tbl").style.display = "none"; $("empty").style.display = "none"; $("stats").style.display = "block";
+  $("statsBtn").classList.add("on"); $("today").classList.remove("on");
+  $("count").textContent = "";
+  const card = (n, label) => `<div class="card"><b>${n}</b><span>${label}</span></div>`;
+  const table = (dim, title) => {
+    const rows = st.by[dim] || [];
+    return `<div><h4>${title}</h4><table><thead><tr><th>${title}</th><th class="n">Написали</th><th class="n">Ответили</th>
+      <th class="n">Созвон</th><th class="n">Клиент</th><th class="n">% ответов</th></tr></thead><tbody>${rows.map(r => `<tr>
+      <td>${esc(dim === "verdict" ? (VDS[r.key] || r.key) : r.key)}</td><td class="n">${r.written}</td>
+      <td class="n" title="в том числе отказов: ${r.refused}">${r.replied}</td><td class="n">${r.call}</td><td class="n">${r.client}</td>
+      <td class="n"><span class="rate" style="width:${Math.round(r.rate * 0.6)}px"></span>${r.rate}%</td></tr>`).join("")}</tbody></table></div>`;
+  };
+  $("stats").innerHTML = !t.written ? `<div class="empty">Пока никому не писали — статистика появится после первых сообщений.</div>` : `
+    <div class="cards">${card(t.written, "написали")}${card(t.replied, "ответили (с отказами)")}${card(t.call, "созвон")}${card(t.client, "клиентов")}${card(t.rate + "%", "ответов")}</div>
+    <div class="mute" style="margin:-6px 0 14px">Ответ — любой статус после «Написали»: «Ответили», «Созвон», «Клиент» или «Отказ». Ниша, город и вердикт — на момент первого сообщения.
+      «—» — касания до этой версии, когда текст ещё не записывался.</div>
+    <div class="sgrid">${st.dimensions.map(d => table(d.id, d.title)).join("")}</div>`;
+}
+$("nedit").onclick = () => api("/api/open_niches", {});
+$("nreload").onclick = async () => {
+  await refreshToday();
+  if (DATA && DATA.today) await loadToday(); else if (DATA) await loadResult(DATA.file);
+  toast("niches.json перечитан — вердикты и тексты пересчитаны");
+};
 
+function showTable() {
+  $("stats").style.display = "none"; $("tbl").style.display = ""; $("statsBtn").classList.remove("on");
+}
 async function loadResult(file) {
   if (!file) return;
   DATA = await api("/api/result?file=" + encodeURIComponent(file));
+  showTable();
   $("today").classList.remove("on");
   KEEP.clear();
   render();
 }
 async function loadToday() {
   DATA = await api("/api/today");
+  showTable();
   $("today").classList.add("on");
   $("todayN").textContent = DATA.items.length || "";
   KEEP.clear();
@@ -280,10 +353,13 @@ async function loadToday() {
 async function refreshToday() {
   const [t, cfg] = await Promise.all([api("/api/today"), api("/api/config")]);
   $("todayN").textContent = t.items.length || "";
-  const err = cfg.niches && cfg.niches.error, unk = (cfg.niches && cfg.niches.unknown) || [];
-  $("nicheErr").style.display = err || unk.length ? "block" : "none";
-  $("nicheErr").textContent = err ? `niches.json: ${err} — пока работаю по встроенным текстам. Файл: ${cfg.niches.file}`
-    : unk.length ? `niches.json: неизвестные переменные ${unk.map(v => "{" + v + "}").join(", ")} — в сообщениях они будут пустыми.` : "";
+  const nc = cfg.niches || {}, err = nc.error, unk = nc.unknown || [], bad = nc.bad_patterns || [];
+  const msg = [err ? `ошибка — пока работаю по последней исправной версии (${err}). Файл: ${nc.file}` : "",
+    unk.length ? `неизвестные переменные ${unk.map(v => "{" + v + "}").join(", ")} — в сообщениях они будут пустыми` : "",
+    bad.length ? `неправильные шаблоны жалоб (пропускаю): ${bad.join("; ")}` : "",
+    (nc.bad_demo || []).length ? `demo_url: ${nc.bad_demo.join("; ")}` : ""].filter(Boolean);
+  $("nicheErr").style.display = msg.length ? "block" : "none";
+  $("nicheErr").textContent = msg.length ? "niches.json: " + msg.join(" · ") : "";
   return t.items.length;
 }
 
@@ -307,6 +383,8 @@ function filtered() {
     if (!DATA.today && r.verdict && !document.querySelector(`.f_vd[value="${r.verdict}"]`).checked) return false;
     if (!DATA.today && $("f_hide_done").checked && done(r) && !KEEP.has(r.id)) return false;
     if ($("f_pain").checked && !painN(r)) return false;
+    if ($("f_new").checked && r.new_company == null) return false;
+    if ($("f_appeared").checked && !r.appeared) return false;
     if ($("f_onebranch").checked && (r.branches || 1) > 1) return false;
     if (q && !(r.name + " " + r.address).toLowerCase().includes(q)) return false;
     return true;
@@ -332,16 +410,23 @@ function sendButtons(r) {
       title="${hint}${s.tg_by_phone ? " · чат по номеру: откроется, если номер есть в Telegram" : ""}">Telegram${s.tg_by_phone ? " по номеру" : ""}</a>` : "",
     s.max ? `<a class="sbtn max" href="${esc(s.max)}" target="_blank" data-ch="max" data-id="${id}" title="${hint}">MAX</a>` : "",
     r.msg ? `<button class="ghost copy-hook" data-id="${id}" title="${esc(r.msg)}">Копировать текст</button>` : "",
+    r.demo ? `<a class="sbtn demo" href="${esc(r.demo)}" target="_blank" title="Открыть демо в браузере и проверить перед отправкой:
+${esc(r.demo)}">Открыть демо</a>` : "",
   ].join("");
 }
 const done = r => (mark(r).status || "new") !== "new";
-const painN = r => r.insights?.pains?.booking?.count || 0;
+const badges = r => [
+  r.new_company != null ? `<span class="tag new" title="Первый отзыв ${r.new_company < 1 ? "меньше месяца" : r.new_company + " мес."} назад, отзывов мало">🌱 недавно открылись</span>` : "",
+  r.appeared ? `<span class="tag appeared" title="В прошлом сборе этого города и ниши её не было (впервые: ${esc(r.first_seen || "")})">🆕 новая с прошлого сбора</span>` : "",
+].join("");
+const painN = r => (r.pains || []).reduce((s, p) => s + p.count, 0);
 const VD = {hot: "🔥 Писать первым", ok: "🟡 Можно писать", low: "⚪ Мало поводов", skip: "⛔ Не тратить время"};
 const negp = r => r.reviews_checked ? Math.round(100 * r.neg_reviews / r.reviews_checked) : 0;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const tgLink = v => v.startsWith("http") ? v : "https://t.me/" + v.replace(/^@/, "");
 
 function render() {
+  if ($("stats").style.display === "block") return;  // открыт экран статистики
   const rows = filtered();
   const val = r => ({negp: negp(r), lprn: (r.lpr || []).length, score: r.score ?? -99}[sort.k] ?? r[sort.k] ?? "");
   rows.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
@@ -370,30 +455,27 @@ function render() {
       <span class="copy phone" data-copy="${esc(p.num || p.text)}" title="Нажми, чтобы скопировать">${esc(p.text)}</span>`).join("<br>");
     const lpr = (r.lpr || []).map(l => `<div class="lpr" title="${esc(l.snippet)}"><b>${esc(l.name)}</b> — ${esc(l.role)}
       <div class="mute">${esc(l.src)}${l.count > 1 ? " · упомянут " + l.count + " раз" : ""}</div></div>`).join("") || `<span class="mute">—</span>`;
-    const ins = r.insights || {}, m = mark(r);
+    const m = mark(r);
     const quotes = [
-      ...(ins.red_flags || []).map(q => `<div class="qt red">${esc(q.q)}<span class="mute">⛔ ${esc(q.src)} · ${esc(q.d || "")}</span></div>`),
-      ...((ins.pains || {}).booking?.quotes || []).map(q => `<div class="qt">${esc(q.q)}<span class="mute">дозвон/запись · ${q.r ?? "—"}★ · ${esc(q.d || "")}</span></div>`),
-      ...((ins.pains || {}).info?.quotes || []).map(q => `<div class="qt">${esc(q.q)}<span class="mute">цены/инфо · ${q.r ?? "—"}★ · ${esc(q.d || "")}</span></div>`),
+      ...(r.red_flags || []).map(q => `<div class="qt red">${esc(q.q)}<span class="mute">⛔ ${esc(q.src)} · ${esc(q.d || "")}</span></div>`),
+      ...(r.pains || []).flatMap(p => p.quotes.map(q => `<div class="qt">${esc(q.q)}<span class="mute">${esc(p.title.toLowerCase())} · ${q.r ?? "—"}★ · ${esc(q.d || "")}</span></div>`)),
     ].join("");
-    const sc = r.site_check || {};
-    const siteInfo = sc.reachable ? [sc.booking ? "запись онлайн ✓" + (sc.booking_via ? " (" + esc(sc.booking_via) + ")" : "") : (sc.callback_only ? "без онлайн-записи (заявка/звонок)" : "без онлайн-записи"),
-      sc.mobile === false ? "не под телефон" : "", sc.year ? "© " + sc.year : ""].filter(Boolean).join(" · ") : (sc.domain ? "не открывается" : "");
+    const siteInfo = (r.site_facts || []).map(esc).join(" · ");
     const dueTag = !DATA.today ? "" : r.due === "follow"
       ? `<div class="due follow">Повтор · касание ${r.next_no} · срок ${ddmm(m.next_touch)}</div>`
       : `<div class="due first">Первое сообщение</div>`;
     const vcell = dueTag + (!ok ? `<span class="vd none">не проверено</span>` : !r.verdict ? `<span class="vd none">нет разбора</span><div class="mute">пересобери этот город и нишу</div>` : `
-      <span class="vd ${r.verdict}">${VD[r.verdict]}</span>
+      <span class="vd ${r.verdict}">${VD[r.verdict]}</span>${r.profile ? `<span class="prof" title="Профиль ниши из niches.json: по нему ищутся жалобы и выбирается текст">${esc(r.profile.title.split(" (")[0])}</span>` : ""}
       <ul class="why">${(r.reasons || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
       ${quotes ? `<details><summary>Что пишут клиенты</summary>${quotes}</details>` : ""}
-      ${ins.last_review ? `<div class="mute" style="margin-top:4px">последний отзыв ${esc(ins.last_review)} · отвечают на ${ins.reply_rate ?? 0}% отзывов</div>` : ""}`);
+      ${r.last_review ? `<div class="mute" style="margin-top:4px">последний отзыв ${esc(r.last_review)} · отвечают на ${r.reply_rate ?? 0}% отзывов</div>` : ""}`);
     const act = !ok ? "" : `<div class="send">${sendButtons(r)}</div>
       <div class="act"><select class="st" data-id="${esc(r.id)}">${STATUSES.map(([v, t]) => `<option value="${v}" ${(m.status || "new") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
       <span class="tinfo ${m.finished ? "end" : ""}">${touchInfo(m)}${m.finished ? " · серия закончена, ответа нет" : ""}</span></div>
       <input class="note" data-id="${esc(r.id)}" placeholder="Заметка…" value="${esc(m.note || "")}">`;
     return `<tr class="${done(r) && !DATA.today ? "done" : ""}">
       <td style="min-width:260px;max-width:380px">${vcell}${act}</td>
-      <td><a href="${r.url}" target="_blank"><b>${esc(r.name)}</b></a>${DATA.today ? `<div class="mute">📂 ${esc(r.source)}</div>` : ""}<div class="mute">${esc(r.address)}</div>
+      <td><a href="${r.url}" target="_blank"><b>${esc(r.name)}</b></a>${badges(r)}${DATA.today ? `<div class="mute">📂 ${esc(r.source)}</div>` : ""}<div class="mute">${esc(r.address)}</div>
         <div class="mute" title="${esc(r.rubrics)}">${esc(r.rubrics.split(", ").slice(0, 3).join(", "))}${r.rubrics.split(", ").length > 3 ? "…" : ""}${r.branches > 1 ? " · филиалов: " + r.branches : ""}</div></td>
       <td class="${r.rating >= 4.5 ? "good" : r.rating && r.rating < 4 ? "bad" : ""}">${r.rating ?? "—"}</td>
       <td>${r.reviews}</td>
@@ -407,10 +489,10 @@ function render() {
 $("csv").onclick = () => {
   const rows = filtered();
   if (!rows.length) return alert("Нечего выгружать");
-  const head = ["Кому писать","Почему","Жалоба клиента","Сообщение","Статус","Касаний","Следующее касание","Заметка","Компания","Адрес","Рубрики","Рейтинг","Отзывов","Негатив %","Сайт","Соцсеть вместо сайта","Телефоны","WhatsApp","Telegram","MAX","VK","Instagram","Email","ЛПР","Цитата про ЛПР","Ссылка 2ГИС"];
+  const head = ["Кому писать","Метки","Почему","Жалоба клиента","Сообщение","Демо","Статус","Касаний","Следующее касание","Заметка","Компания","Адрес","Рубрики","Рейтинг","Отзывов","Негатив %","Сайт","Соцсеть вместо сайта","Телефоны","WhatsApp","Telegram","MAX","VK","Instagram","Email","ЛПР","Цитата про ЛПР","Ссылка 2ГИС"];
   const j = a => (a || []).join(", ");
-  const pre = r => [VD[r.verdict] || "", (r.reasons || []).join("; "), (r.insights?.pains?.booking?.quotes || [])[0]?.q || "",
-    r.msg || "", (STATUSES.find(x => x[0] === (mark(r).status || "new")) || [])[1], mark(r).n || "", mark(r).next_touch || "", mark(r).note || ""];
+  const pre = r => [VD[r.verdict] || "", [r.new_company != null ? "недавно открылись" : "", r.appeared ? "новая с прошлого сбора" : ""].filter(Boolean).join(", "), (r.reasons || []).join("; "), ((r.pains || [])[0]?.quotes || [])[0]?.q || "",
+    r.msg || "", r.demo || "", (STATUSES.find(x => x[0] === (mark(r).status || "new")) || [])[1], mark(r).n || "", mark(r).next_touch || "", mark(r).note || ""];
   const lines = rows.map(r => [...pre(r), ...(!isChecked(r) ? [r.name, r.address, r.rubrics, r.rating, r.reviews, "", "не проверено"] : [r.name, r.address, r.rubrics, r.rating, r.reviews, r.reviews_checked ? negp(r) : "",
     j(r.site), j(r.social_site), j((r.phones || []).map(p => p.num || p.text)), j(r.whatsapp), j(r.telegram), j(r.max), j(r.vk), j(r.instagram), j(r.email),
     (r.lpr || []).map(l => `${l.name} (${l.role})`).join("; "), (r.lpr || [])[0]?.snippet || "", r.url])]);
@@ -457,7 +539,7 @@ $("tb").addEventListener("change", async e => {
   }
 });
 $("tb").addEventListener("click", async e => {
-  const sb = e.target.closest(".sbtn");
+  const sb = e.target.closest(".sbtn[data-ch]");  // «Открыть демо» — просто ссылка, касанием не считается
   if (sb) {  // ссылка откроет чат сама; здесь — копируем текст и записываем касание
     const r = DATA.items.find(x => x.id === sb.dataset.id), ch = sb.dataset.ch;
     const copied = ch !== "wa" && r.msg ? copyNow(r.msg) : null;

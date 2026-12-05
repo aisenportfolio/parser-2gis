@@ -27,12 +27,12 @@ def main():
                                 text_select=True)  # по умолчанию выделять текст нельзя
 
     def on_closing():
-        if server.STATE["running"]:
+        if server.JOBS.running:
             if not win.create_confirmation_dialog(
-                    "Идёт сбор", "Сбор ещё идёт. Закрыть? Уже проверенные компании сохранятся."):
+                    "Идёт сбор", "Сбор ещё идёт. Закрыть? Уже проверенные компании сохранятся, "
+                                 "остальные пары очереди не соберутся."):
                 return False
-            if server.CURRENT["scraper"]:
-                server.CURRENT["scraper"].stop_flag = True
+            server.JOBS.stop()
         return True
 
     win.events.closing += on_closing

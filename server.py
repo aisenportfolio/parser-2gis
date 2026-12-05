@@ -2,54 +2,26 @@
 
 Только маршруты: принять JSON → вызвать модуль → отдать JSON. Логики здесь нет.
 """
-import asyncio
 import json
+import os
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import jobs
 import leads
 from paths import RES
 from scraper import Scraper
 
 PORT = 8765
-STATE = {"running": False, "logs": [], "progress": {}, "captcha": False, "last": None}
-CURRENT = {"scraper": None}
+JOBS = jobs.Jobs(Scraper)
 
 
-def log(msg):
-    try:
-        print(msg)
-    except Exception:  # в exe без консоли stdout может отсутствовать
-        pass
-    STATE["logs"] = (STATE["logs"] + [msg])[-200:]
-
-
-def progress(**kw):
-    if "captcha" in kw:
-        STATE["captcha"] = kw.pop("captcha")
-    STATE["progress"].update(kw)
-
-
-def run_job(params):
-    s = Scraper(log=log, progress=progress)
-    CURRENT["scraper"] = s
-    try:
-        res = asyncio.run(s.run(
-            params["city"].strip(), params["niche"].strip(),
-            min_rating=float(params.get("min_rating") or 0),
-            min_reviews=int(params.get("min_reviews") or 0),
-            only_city=bool(params.get("only_city", True)),
-            limit=int(params.get("limit") or 0),
-            workers=int(params.get("workers") or 2),
-        ))
-        STATE["last"] = res["file"]
-    except Exception as e:
-        log(f"❌ Ошибка: {e}")
-    finally:
-        STATE["running"] = False
-        STATE["captcha"] = False
+def _run_options(p) -> dict:
+    return {"min_rating": float(p.get("min_rating") or 0), "min_reviews": int(p.get("min_reviews") or 0),
+            "only_city": bool(p.get("only_city", True)), "limit": int(p.get("limit") or 0),
+            "workers": int(p.get("workers") or 2)}
 
 
 class H(BaseHTTPRequestHandler):
@@ -73,7 +45,9 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif u.path == "/api/status":
-            self._json(STATE)
+            self._json(JOBS.status())
+        elif u.path == "/api/stats":
+            self._json(leads.stats())
         elif u.path == "/api/results":
             self._json(leads.files())
         elif u.path == "/api/today":
@@ -90,30 +64,27 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         try:
             p = json.loads(self.rfile.read(n) or b"{}")
-            if self.path == "/api/run":
-                return self._run(p)
+            if self.path == "/api/run":  # город и ниша — можно несколько: очередь всех пар
+                return self._json(JOBS.start(p.get("city"), p.get("niche"), _run_options(p)))
             if self.path == "/api/stop":
-                if CURRENT["scraper"]:
-                    CURRENT["scraper"].stop_flag = True
-                    log("Останавливаю… (уже собранное сохранится)")
+                JOBS.stop()
                 return self._json({"ok": True})
             if self.path == "/api/touch":
                 return self._json({"lead": leads.touch(p.get("file"), p.get("id"), p.get("channel"))})
             if self.path == "/api/mark":
                 kw = {k: p[k] for k in ("status", "note") if k in p}
                 return self._json({"lead": leads.mark(p.get("file"), p.get("id"), **kw)})
+            if self.path == "/api/open_niches":  # открыть niches.json в Блокноте (или в чём открываются .json)
+                f = leads.config()["niches"]["file"]
+                try:
+                    os.startfile(f)
+                except OSError:
+                    os.startfile(os.path.dirname(f))
+                return self._json({"ok": True, "file": f})
             self._json({"error": "not found"}, 404)
         except ValueError as e:  # неверные данные запроса (в т.ч. битый JSON)
             self._json({"error": str(e)}, 400)
 
-    def _run(self, p):
-        if STATE["running"]:
-            return self._json({"error": "Уже идёт сбор"}, 409)
-        if not p.get("city") or not p.get("niche"):
-            return self._json({"error": "Укажи город и нишу"}, 400)
-        STATE.update(running=True, logs=[], progress={}, captcha=False, last=None)
-        threading.Thread(target=run_job, args=(p,), daemon=True).start()
-        self._json({"ok": True})
 
 
 if __name__ == "__main__":

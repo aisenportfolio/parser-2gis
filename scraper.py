@@ -14,7 +14,7 @@ from playwright.async_api import async_playwright
 import cards
 import results
 from paths import PROFILE as PROFILE_DIR, RESULTS as CACHE_DIR
-from sitecheck import check_many
+import sitecheck
 
 GET_PROFILES = """(()=>{const p=window.initialState?.data?.entity?.profile||{};
 return JSON.stringify(Object.values(p).map(x=>x.data))})()"""
@@ -211,11 +211,11 @@ class Scraper:
             pages = [page] + [await self._ctx.new_page() for _ in range(max(0, workers - 1))]
             await asyncio.gather(*(worker(p) for p in pages))
 
-            need = [r for r in rows if cards.is_fresh(r) and r.get("site") and not r.get("site_check")]
+            need = [r for r in rows if cards.is_fresh(r) and r.get("site") and not sitecheck.is_current(r.get("site_check"))]
             if need:
                 self.log(f"Проверяю сайты: {len(need)}…")
                 self.progress(stage="sites", done=0, total=len(need))
-                checks = await asyncio.to_thread(check_many, [r["site"][0] for r in need])
+                checks = await asyncio.to_thread(sitecheck.check_many, [r["site"][0] for r in need])
                 for r in need:
                     r["site_check"] = checks.get(r["site"][0])
             cards.assess(rows, niche)
@@ -231,8 +231,12 @@ class Scraper:
             unchecked = sum(1 for r in rows if not r["checked"])
             if unchecked:
                 self.log(f"Не проверено карточек: {unchecked} — запусти сбор ещё раз, чтобы дособрать.")
+            seen = cards.mark_appeared(rows, prev, (d["id"] for d in raw), time.strftime("%Y-%m-%d"))
+            appeared = sum(1 for r in rows if r["appeared"])
+            if prev:
+                self.log(f"Появились с прошлого сбора ({prev.get('created', '')[:10]}): {appeared}")
             result = {"city": c["name"], "alias": c["alias"], "niche": niche,
-                      "created": time.strftime("%Y-%m-%d %H:%M"), "items": rows}
+                      "created": time.strftime("%Y-%m-%d %H:%M"), "items": rows, "seen": seen}
             result["file"] = results.save(result)
             self.log(f"Готово: {len(rows)} компаний, сохранено в results/{result['file']}")
             return result

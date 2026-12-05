@@ -1,56 +1,56 @@
-"""Разбор отзывов и вердикт «стоит ли писать» — под продажу сайтов с онлайн-записью.
+"""Разбор отзывов и вердикт «стоит ли писать». Всё на правилах (ключевые слова), без ИИ.
 
-Всё на правилах (ключевые слова), без ИИ: бесплатно, мгновенно, без интернета.
+Что считать жалобой и чего не хватает на сайте, задаёт профиль ниши (из niches.json) — он приходит
+параметром, сам модуль про файлы ничего не знает:
+  profile = {"pains": {ключ: {"title", "patterns": [regex…], "score", "max"}},
+             "site_checks": [{"key", "missing", "score", "present"?, "present_score"?}],
+             (present_score > 0 — найденное само повод: {"key": "builder", "present": "Сайт на {builder}", …})
+             "new_company": {"months", "max_reviews", "score"}}   — что считать «недавно открылись»
+
+compact_reviews(reviews)       — короткая копия отзывов для файла (вердикт можно пересчитать без 2ГИС);
+assess(row, profile)           — {"insights", "verdict", "score", "reasons", "triggers", "new_company"}.
+triggers — поводы для первого сообщения по важности:
+  [("pain:<ключ>" | "new_no_site" | "no_site" | "site_down" | <ключ проверки>, текст)];
+new_company — сколько месяцев назад первый отзыв, если компания недавно открылась, иначе None.
 """
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
 
-from lpr import address_name
+ANALYSIS_V = 2  # формат данных карточки: при росте карточки при дозборе открываются заново
+NEW_COMPANY = {"months": 12, "max_reviews": 15, "score": 2}  # по умолчанию, если профиль не задал своё
 
-ANALYSIS_V = 2  # растёт при изменении формата: старые карточки при дозборе пересобираются
-
-
-def _rx(*parts):
-    return re.compile("|".join(parts))
-
-
-# Клиенты не могут связаться / записаться — главный повод для сайта с онлайн-записью
-PAIN_BOOKING = _rx(
-    r"не\s+(?:могу|смог\w*|получается|удалось)\s+дозвон", r"не\s+дозвон", r"дозвониться\s+(?:невозможно|нереально|сложно|трудно)",
-    r"(?:невозможно|нереально|сложно|трудно)\s+дозвон", r"не\s+бер[еу]т\s+трубк", r"трубку\s+не\s+бер",
-    r"не\s+отвеча\w*\s+(?:на\s+)?(?:звонк|телефон|сообщен|в\s+ватсап|в\s+whatsapp|в\s+вотсап)",
-    r"(?:ватсап|whatsapp|вотсап|телеграм|директ)\w*[^.!?]{0,30}не\s+(?:ответ|отвеча|прочит)",
-    r"не\s+перезвон", r"обещали\s+перезвон", r"автоответчик", r"игнорир\w*\s+(?:звонк|сообщ)",
-    r"(?:не|невозможно|сложно|трудно|нельзя)\s+(?:было\s+)?записат", r"запис\w*[^.!?]{0,40}(?:проблем|невозможно|сложно|не\s+получ)",
-    r"перепутал\w*\s+(?:время|запис|день)", r"(?:забыли|потеряли)\s+(?:про\s+|о\s+|мою\s+)?запис", r"нет\s+(?:моей\s+)?записи",
-    r"не\s+было\s+(?:в\s+)?(?:записи|журнале)", r"записал\w*\s+на\s+(?:другое|не\s+то)", r"(?:нет|отсутствует)\s+онлайн[\s-]*запис",
-    r"онлайн[\s-]*запись\s+не\s+работ", r"живая\s+очередь", r"прождал\w*", r"ждал\w*\s+(?:больше|более|около)?\s*(?:часа|\d+\s*мин)",
-)
-# Клиенты не находят информацию — повод для удобного сайта
-PAIN_INFO = _rx(
-    r"цен\w*\s+(?:не\s+указан|нигде\s+нет|отлича|выше,?\s+чем|на\s+сайте)", r"(?:не\s+нашл?\w*|не\s+смогл?\w*\s+найти|нигде\s+нет)\s+(?:цен|прайс|информац|сайт|расписан)",
-    r"нет\s+(?:сайта|прайса|цен)", r"(?:сайт|прайс)\w*\s+(?:устарел|не\s+работ|не\s+открыва)",
-    r"(?:график|часы|время|режим)\s+работы[^.!?]{0,40}(?:не\s+соответ|неправильн|неверн|другое|не\s+совпад)",
-    r"(?:было\s+)?закрыто,?\s+хотя", r"(?:адрес|местоположен)\w*[^.!?]{0,30}(?:неправильн|неверн|не\s+соответ)", r"долго\s+искал\w*",
-)
-# Работа с этой компанией будет токсичной
-RED_IN_REVIEW = _rx(r"угрож", r"угроз", r"(?:руководител|директор|владел|хозя)\w*[^.!?]{0,40}(?:хам|оскорб|нагруб|орал|крич)")
-RED_IN_ANSWER = _rx(r"угрож", r"угроз", r"(?:вы\s+)?сами\s+виноват", r"не\s+нравится[^.!?]{0,25}не\s+(?:приходите|ходите)",
-                    r"неадекват", r"обратимся\s+в\s+(?:суд|полиц)", r"клевет")
-
-PAIN_TITLES = {"booking": "Не дозвониться / не записаться", "info": "Не найти цены и информацию"}
+# Работа с этой компанией будет токсичной — одинаково для всех ниш
+RED_IN_REVIEW = re.compile(r"угрож|угроз|(?:руководител|директор|владел|хозя)\w*[^.!?]{0,40}(?:хам|оскорб|нагруб|орал|крич)")
+RED_IN_ANSWER = re.compile(r"угрож|угроз|(?:вы\s+)?сами\s+виноват|не\s+нравится[^.!?]{0,25}не\s+(?:приходите|ходите)|"
+                           r"неадекват|обратимся\s+в\s+(?:суд|полиц)|клевет")
+# «записаться без проблем», «замерщик приехал без опозданий» — это похвала, а не жалоба
+POSITIVE = re.compile(r"без\s+(?:проблем|труда|сложност|опоздани|задерж|доплат|переплат|скрыт)|проблем\s+(?:не|нет)|"
+                      r"не\s+составля|никаких\s+проблем|легко|быстро|удобн|всегда\s+(?:можно|получается)|"
+                      r"не\s+было\s+проблем|точно\s+в\s+срок|как\s+и\s+договаривал|"
+                      r"(?:приехал|пришел|сделал|смонтировал|установил)\w*\s+(?:вовремя|в\s+срок)")
 
 
-# «записаться без проблем», «проблем не составляет» — это похвала, а не жалоба
-POSITIVE = re.compile(r"без\s+(?:проблем|труда|сложност)|проблем\s+(?:не|нет)|не\s+составля|никаких\s+проблем|"
-                      r"легко|быстро|удобн|всегда\s+(?:можно|получается)|не\s+было\s+проблем")
+@lru_cache(maxsize=256)
+def _compile(pattern: str):
+    try:
+        return re.compile(pattern)
+    except re.error:
+        return None  # ошибку в niches.json покажет niches.status(), здесь просто пропускаем
 
 
-def _first_real(rx, low):
-    for m in rx.finditer(low):
-        window = low[max(0, m.start() - 15): m.end() + 30]
-        if not POSITIVE.search(window):
-            return m
+def bad_patterns(patterns) -> list:
+    """Какие из регулярных выражений не компилируются (для проверки niches.json)."""
+    return [p for p in patterns if _compile(p) is None]
+
+
+def _first_real(patterns, low):
+    for p in patterns:
+        rx = _compile(p)
+        for m in rx.finditer(low) if rx else ():
+            window = low[max(0, m.start() - 15): m.end() + 30]
+            if not POSITIVE.search(window):
+                return m
     return None
 
 
@@ -71,7 +71,6 @@ def _quote(text, m, pad=90):
 
 
 def compact_reviews(reviews):
-    """Короткая копия отзывов в файле: можно пересчитать вердикт без повторного сбора."""
     out = []
     for r in reviews:
         ans = r.get("official_answer") or {}
@@ -80,12 +79,10 @@ def compact_reviews(reviews):
     return out
 
 
-def analyze(reviews_c):
-    """reviews_c — список из compact_reviews()."""
+def analyze(reviews_c, pains_cfg: dict) -> dict:
     now = datetime.now(timezone.utc)
-    pains = {"booking": [], "info": []}
-    red = []
-    dates, ratings_by_date = [], []
+    pains = {k: [] for k in pains_cfg}
+    red, dates, ratings_by_date = [], [], []
     answered = neg = neg_answered = 0
     for rv in reviews_c:
         text, low = rv["t"], _norm(rv["t"])
@@ -99,8 +96,8 @@ def analyze(reviews_c):
         if rv.get("r") and rv["r"] <= 2:
             neg += 1
             neg_answered += bool(rv.get("a"))
-        for key, rx in (("booking", PAIN_BOOKING), ("info", PAIN_INFO)):
-            m = _first_real(rx, low)
+        for key, cfg in pains_cfg.items():
+            m = _first_real(tuple(cfg.get("patterns") or ()), low)
             if m:
                 pains[key].append({"q": _quote(text, m), "d": rv.get("d"), "r": rv.get("r")})
         m = RED_IN_REVIEW.search(low)
@@ -114,18 +111,19 @@ def analyze(reviews_c):
     for v in pains.values():
         v.sort(key=lambda x: x.get("d") or "", reverse=True)
     last = max(dates) if dates else None
+    first = min(dates) if dates else None
     ratings_by_date.sort(key=lambda x: x[0], reverse=True)
     recent = [r for _, r in ratings_by_date[:10]]
     allr = [r for _, r in ratings_by_date]
-    trend = None
-    if len(allr) >= 15 and recent:
-        trend = round(sum(recent) / len(recent) - sum(allr) / len(allr), 2)
+    trend = round(sum(recent) / len(recent) - sum(allr) / len(allr), 2) if len(allr) >= 15 and recent else None
     n = len(reviews_c)
     return {
-        "pains": {k: {"count": len(v), "quotes": v[:3]} for k, v in pains.items()},
+        "pains": {k: {"title": pains_cfg[k].get("title", k), "count": len(v), "quotes": v[:3]} for k, v in pains.items()},
         "red_flags": red[:3],
         "last_review": last.strftime("%Y-%m-%d") if last else None,
         "days_since_review": (now - last).days if last else None,
+        "first_review": first.strftime("%Y-%m-%d") if first else None,
+        "months_since_first": (now - first).days // 30 if first else None,
         "reviews_90d": sum(1 for d in dates if (now - d).days <= 90),
         "reply_rate": round(100 * answered / n) if n else None,
         "neg_total": neg,
@@ -134,82 +132,115 @@ def analyze(reviews_c):
     }
 
 
-def verdict(r):
-    """Возвращает (метка, баллы, причины). Метки: hot / ok / low / skip."""
-    ins = r.get("insights") or {}
+def assess(r: dict, profile: dict) -> dict:
+    """Вердикт по строке компании. Метки: hot / ok / low / skip."""
+    pains_cfg = profile.get("pains") or {}
+    ins = analyze(r.get("reviews_raw") or [], pains_cfg)
     site = r.get("site_check") or {}
-    reasons, score = [], 0
+    reasons, triggers, score = [], [], 0
 
-    if ins.get("red_flags"):
-        return "skip", -10, ["Красный флаг: конфликтный владелец/угрозы в отзывах"]
-    dsr = ins.get("days_since_review")
+    new_cfg = {**NEW_COMPANY, **(profile.get("new_company") or {})}
+    new = _new_company(r, ins, new_cfg)
+
+    def out(label, s):
+        return {"insights": ins, "verdict": label, "score": s, "reasons": reasons, "triggers": triggers,
+                "new_company": new}
+
+    if ins["red_flags"]:
+        reasons.append("Красный флаг: конфликтный владелец/угрозы в отзывах")
+        return out("skip", -10)
+
+    for key, cfg in pains_cfg.items():  # жалобы клиентов — главный повод, в порядке из профиля
+        n = ins["pains"][key]["count"]
+        if n:
+            score += min(int(cfg.get("max", 6)), int(cfg.get("score", 2)) * n)
+            text = f"Жалобы: {cfg.get('title', key).lower()} — {n}"
+            reasons.append(text)
+            triggers.append(("pain:" + key, text))
+
+    dsr = ins["days_since_review"]
     if dsr is not None and dsr > 365:
         score -= 4
         reasons.append(f"Новых отзывов нет {dsr // 30} мес. — проверь, работают ли ещё")
 
-    has_booking = bool(r.get("booking")) or site.get("booking") is True
+    if new is not None:  # недавно открылись: без сайта — сильный повод, с сайтом — небольшой плюс
+        opened = "Недавно открылись (первый отзыв " + ("меньше месяца" if new < 1 else f"{new} мес.") + " назад)"
+        if r.get("site"):
+            score += 1
+            reasons.append(opened)
+        else:
+            score += int(new_cfg.get("score", 2))
+            reasons.append(opened + " — сайта ещё нет")
+            triggers.append(("new_no_site", reasons[-1]))
+
     if not r.get("site"):
         score += 3
-        reasons.append("Нет своего сайта" + (" (только соцсети/визитка 2ГИС)" if r.get("social_site") else ""))
+        text = "Нет своего сайта" + (" (только соцсети/визитка 2ГИС)" if r.get("social_site") else "")
+        if new is None:
+            reasons.append(text)
+        triggers.append(("no_site", text))
     elif site.get("reachable") is False:
         score += 3
         reasons.append("Сайт не открывается")
+        triggers.append(("site_down", "Сайт не открывается"))
     else:
-        if site.get("booking") is False and not r.get("booking"):
-            score += 2
-            reasons.append("На сайте нет онлайн-записи" + (" — только заявка/звонок" if site.get("callback_only") else ""))
-        if site.get("mobile") is False:
-            score += 2
-            reasons.append("Сайт не адаптирован под телефон")
+        for chk in profile.get("site_checks") or []:
+            key = chk.get("key")
+            has = site.get(key)
+            if key == "booking" and r.get("booking"):
+                has = True  # онлайн-запись указана в 2ГИС (YCLIENTS, DIKIDI…)
+            if has is False and chk.get("missing"):  # без missing отсутствие — не повод (быстрый сайт)
+                score += int(chk.get("score", 1))
+                text = chk["missing"]
+                if key == "booking" and site.get("callback_only"):
+                    text += " — только заявка/звонок"
+                reasons.append(text)
+                triggers.append((key, text))
+            elif has and chk.get("present"):
+                # present_score < 0 — это уже есть (минус к поводу); > 0 — найденное само повод (конструктор, медленный)
+                plus = int(chk.get("present_score", -2))
+                score += plus
+                via = site.get("booking_via") if key == "booking" else None
+                text = _fill(chk["present"], site) + (f" ({via})" if via else "")
+                reasons.append(text)
+                if plus > 0:
+                    triggers.append((key, text))
         if site.get("year") and site["year"] <= datetime.now().year - 3:
             score += 1
             reasons.append(f"Сайт давно не обновлялся (© {site['year']})")
-    if has_booking:
-        score -= 2
-        reasons.append("Онлайн-запись уже есть" + (f" ({site['booking_via']})" if site.get("booking_via") else ""))
 
-    pb = (ins.get("pains") or {}).get("booking", {}).get("count", 0)
-    pi = (ins.get("pains") or {}).get("info", {}).get("count", 0)
-    if pb:
-        score += min(6, 2 * pb)
-        reasons.append(f"Жалобы на дозвон/запись: {pb}")
-    if pi:
-        score += min(2, pi)
-        reasons.append(f"Жалобы на цены/инфо: {pi}")
-    if ins.get("neg_total", 0) >= 2 and ins.get("neg_answered", 0) == 0:
+    if ins["neg_total"] >= 2 and ins["neg_answered"] == 0:
         score += 1
         reasons.append("На негатив не отвечают — репутацией никто не занимается")
-    if (ins.get("reviews_90d") or 0) >= 3:
+    if ins["reviews_90d"] >= 3:
         score += 1
         reasons.append(f"Активный: {ins['reviews_90d']} отзывов за 3 мес.")
     if (r.get("reviews") or 0) >= 30:
         score += 1
-    if ins.get("trend") is not None and ins["trend"] <= -0.5:
+    if ins["trend"] is not None and ins["trend"] <= -0.5:
         score += 1
         reasons.append("Свежие отзывы хуже старых — сейчас проседают")
 
     label = "hot" if score >= 6 else "ok" if score >= 3 else "low"
     if label == "low" and not reasons:
-        reasons.append("Явных поводов нет: сайт и запись в порядке")
-    return label, score, reasons
+        reasons.append("Явных поводов нет: сайт в порядке, жалоб нет")
+    return out(label, score)
 
 
-def hook(r, niche=""):
-    """Первое сообщение под главную найденную боль."""
-    first = address_name(r.get("lpr"))
-    hi = f"Здравствуйте, {first}!" if first else "Здравствуйте!"
-    name = re.split(r",", r.get("name", ""))[0].strip()
-    ins, site = r.get("insights") or {}, r.get("site_check") or {}
-    pb = (ins.get("pains") or {}).get("booking", {}).get("count", 0)
-    offer = "Мы делаем удобные сайты с онлайн-записью: клиент сам выбирает услугу и время 24/7, без звонков."
-    if pb:
-        body = f"Увидел в 2ГИС отзывы о {name}: клиенты пишут, что сложно дозвониться и записаться."
-    elif not r.get("site"):
-        body = f"Нашёл {name} в 2ГИС — у вас отличные отзывы, но нет своего сайта: клиенты не могут посмотреть цены и записаться онлайн."
-    elif site.get("booking") is False:
-        body = f"Посмотрел сайт {name} — на нём нет онлайн-записи, клиентам приходится звонить."
-    elif site.get("mobile") is False:
-        body = f"Посмотрел сайт {name} — с телефона им неудобно пользоваться, а большинство клиентов заходит именно с телефона."
-    else:
-        body = f"Нашёл {name} в 2ГИС."
-    return f"{hi} {body} {offer} Могу показать пример — интересно?"
+def _fill(text, site):
+    """«Сайт на конструкторе {builder}» → «Сайт на конструкторе Tilda»."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(site.get(m.group(1)) or ""), str(text))
+
+
+def _new_company(r, ins, cfg):
+    """Месяцев с первого отзыва, если отзывов мало и первый — недавно. Иначе None.
+    Отзывов много — значит, самый ранний мы могли и не увидеть: такие компании новыми не считаем."""
+    m = ins.get("months_since_first")
+    total = r.get("reviews") or len(r.get("reviews_raw") or [])
+    try:
+        months, max_reviews = int(cfg["months"]), int(cfg["max_reviews"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if m is None or total > max_reviews or m >= months:
+        return None
+    return m

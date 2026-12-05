@@ -3,13 +3,15 @@
 basic(d)            — короткая строка из выдачи поиска;
 fill(r, prof, rev)  — дополнить контактами, ЛПР и отзывами из открытой карточки;
 is_fresh(r)         — карточка открыта и разобрана текущей версией анализа (её можно не открывать снова);
-assess(rows, niche) — вердикт и первое сообщение (можно вызывать повторно при смене правил).
+assess(rows, niche) — вердикт по профилю ниши из niches.json (можно вызывать повторно при смене правил);
+mark_appeared(rows, prev, found, today) — кто появился в выдаче 2ГИС с прошлого сбора того же города и ниши.
 """
 import re
 from urllib.parse import unquote, urlparse
 
 from contacts import normalize_phone
-from insights import ANALYSIS_V, analyze, compact_reviews, hook, verdict
+import niches
+from insights import ANALYSIS_V, compact_reviews
 from lpr import find_lpr, summarize
 from sitecheck import BOOKING_DOMAINS
 
@@ -38,14 +40,30 @@ def is_fresh(r: dict) -> bool:
     return bool(r.get("checked")) and r.get("v", 0) >= ANALYSIS_V
 
 
-def assess(rows: list, niche: str = "") -> None:
+def assess(rows: list, niche: str = "", judge=None) -> None:
+    """Сохранить в строки вердикт, причины, поводы и разбор отзывов по профилю ниши."""
+    judge = judge or niches.current()
     for r in rows:
-        if not is_fresh(r):
-            continue
-        if r.get("reviews_raw") is not None:
-            r["insights"] = analyze(r["reviews_raw"])
-        r["verdict"], r["score"], r["reasons"] = verdict(r)
-        r["hook"] = hook(r, niche)
+        if is_fresh(r):
+            r.pop("hook", None)  # первое сообщение теперь строится из шаблонов niches.json
+            r.update(judge.assess(r, niche))
+
+
+def mark_appeared(rows: list, prev: dict, found_ids, today: str) -> list:
+    """Проставить строкам first_seen (дата, когда компания впервые попала в выдачу) и appeared
+    (её не было в выдаче прошлого сбора). Возвращает id всех когда-либо найденных — сохранить в сбор как "seen".
+
+    prev — прошлый сбор этого города и ниши ({} если его нет). Сравниваем с полной выдачей поиска прошлого раза
+    (prev["seen"]), а не с открытыми карточками: иначе лимит или предфильтр прошлого раза дали бы ложные «новые».
+    """
+    old_rows = {str(x["id"]): x for x in prev.get("items") or []}
+    before = {str(i) for i in prev.get("seen") or []} | set(old_rows)
+    since = (prev.get("created") or "")[:10] or today
+    for r in rows:
+        rid = str(r["id"])
+        r["appeared"] = bool(prev) and rid not in before
+        r["first_seen"] = (old_rows.get(rid) or {}).get("first_seen") or (since if rid in before else today)
+    return sorted(before | {str(i) for i in found_ids} | {str(r["id"]) for r in rows})
 
 
 def _site_domain(c: dict) -> str:
@@ -105,7 +123,6 @@ def fill(r: dict, prof: dict, reviews: list) -> None:
     r["reviews_checked"] = len(reviews)
     r["lpr"] = summarize(mentions)
     r["reviews_raw"] = compact_reviews(reviews)
-    r["insights"] = analyze(r["reviews_raw"])
     r["v"] = ANALYSIS_V
     if prof.get("reviews"):
         r["rating"] = prof["reviews"].get("general_rating", r["rating"])
