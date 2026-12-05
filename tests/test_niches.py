@@ -5,7 +5,8 @@ import time
 import unittest
 from pathlib import Path
 
-from niches import Niches, demo_url, render
+from compose import demo_url, render
+from niches import Niches
 
 SHIPPED = Path(__file__).parent.parent / "niches.json"
 ROW = {"name": "Блеск, детейлинг-центр", "city": "Барнаул", "rating": 4.8, "reviews": 120,
@@ -28,8 +29,8 @@ def touch_mtime(path):
 class Render(unittest.TestCase):
     def test_all_variables(self):
         t = "{greeting}|{name}|{company}|{city}|{rating}|{reviews}|{reason}|{demo_url}"
-        self.assertEqual(render(t, ROW, reason="Нет калькулятора", demo_url="https://demo.ru/x"),
-                         "Здравствуйте, Игорь Петрович!|Игорь Петрович|Блеск|Барнаул|4.8|120|Нет калькулятора|https://demo.ru/x")
+        self.assertEqual(render(t, ROW, {"reason": "Нет калькулятора", "demo_url": "https://demo.ru/x"}),
+                         "Здравствуйте, Игорь Петрович!|Игорь Петрович|Блеск|Барнаул|4,8|120|Нет калькулятора|https://demo.ru/x")
 
     def test_reason_defaults_to_first_reason(self):
         self.assertEqual(render("{reason}", ROW), "Нет своего сайта")
@@ -46,13 +47,13 @@ class Render(unittest.TestCase):
 class Blocks(unittest.TestCase):
     def test_with_and_without_variable(self):
         t = "Сайт. [[Пример: {demo_url} — интересно?||Могу показать пример — интересно?]]"
-        self.assertEqual(render(t, ROW, demo_url="https://d.ru/x"), "Сайт. Пример: https://d.ru/x — интересно?")
+        self.assertEqual(render(t, ROW, {"demo_url": "https://d.ru/x"}), "Сайт. Пример: https://d.ru/x — интересно?")
         self.assertEqual(render(t, ROW), "Сайт. Могу показать пример — интересно?")
 
     def test_without_else_part_and_several_blocks(self):
         t = "Привет[[, {name}]]! [[Демо: {demo_url}]]"
         self.assertEqual(render(t, ROW), "Привет, Игорь Петрович!")
-        self.assertEqual(render(t, {"name": "X"}, demo_url="https://d.ru"), "Привет! Демо: https://d.ru")
+        self.assertEqual(render(t, {"name": "X"}, {"demo_url": "https://d.ru"}), "Привет! Демо: https://d.ru")
 
     def test_unknown_variable_in_block_counts_as_empty(self):
         self.assertEqual(render("[[{oops}||запасной]]", ROW), "запасной")
@@ -97,8 +98,8 @@ class Profiles(unittest.TestCase):
         self.assertEqual(self.n.profile_for("ремонт", "Автомойки, Детейлинг")["id"], "zapis")
 
     def test_default_profile(self):
-        self.assertEqual(self.n.profile_for("юридические услуги", "Юристы")["id"], "zapis")
-        self.assertEqual(self.n.profile_for("", "")["id"], "zapis")
+        self.assertEqual(self.n.profile_for("юридические услуги", "Юристы")["id"], "obshiy")
+        self.assertEqual(self.n.profile_for("", "")["id"], "obshiy")
 
 
 class Messages(unittest.TestCase):
@@ -188,7 +189,7 @@ class Messages(unittest.TestCase):
         n = Niches(same, same)
         self.assertEqual([n.message(ROW, k, A_NOSITE)[1] for k in (1, 2, 3)], [1, 2, 3])
         self.assertIn("«Блеск»", n.message(ROW, 1, A_NOSITE)[0])
-        self.assertEqual(n.profile_for("натяжные потолки")["id"], "zapis")  # профилей нет — работает по умолчанию
+        self.assertEqual(n.profile_for("натяжные потолки")["id"], "obshiy")  # профилей нет — работает по умолчанию
 
     def test_newer_bundled_version_replaces_with_backup(self):
         write(self.user, {"1": "мой старый"}, version=1)
@@ -208,7 +209,7 @@ class Messages(unittest.TestCase):
     def test_bad_settings_are_clamped(self):
         write(self.user, settings={"follow_up_days": "abc", "max_touches": 0, "default_profile": 5})
         s = Niches(self.user, self.default).settings()
-        self.assertEqual((s["follow_up_days"], s["max_touches"], s["default_profile"]), (2, 1, "zapis"))
+        self.assertEqual((s["follow_up_days"], s["max_touches"], s["default_profile"]), (2, 1, "obshiy"))
 
     def test_problems_reported(self):
         write(self.user, profiles={"zapis": {"templates": {"1": {"default": "{greting} опечатка"}},
@@ -236,7 +237,7 @@ class ShippedFile(unittest.TestCase):
         self.assertEqual(st["unknown"], [])
         self.assertEqual(st["bad_patterns"], [])
         self.assertEqual(st["bad_demo"], [])
-        self.assertEqual({p["id"] for p in st["profiles"]}, {"zapis", "zamer"})
+        self.assertEqual({p["id"] for p in st["profiles"]}, {"zapis", "zamer", "obshiy"})
         data = json.loads(SHIPPED.read_text("utf8"))
         for pid, p in data["profiles"].items():
             first = p["templates"]["1"]

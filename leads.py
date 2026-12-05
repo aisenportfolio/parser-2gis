@@ -137,19 +137,18 @@ def _judge(d, r) -> dict:
 
 
 def _message(d, r, m) -> tuple:
-    """(текст, номер шаблона, вариант) для следующего касания: первое, повтор №1, повтор №2…"""
-    if r.get("profile"):
-        return _niches.message(r, m["n"] + 1, r)
-    if not m["n"]:
-        return "", 1, ""  # карточка не разобрана — повода для первого сообщения нет
-    p = _niches.profile_for(d.get("niche") or "", r.get("rubrics") or "")
-    return _niches.message(r, m["n"] + 1, {"profile": p})
+    """(текст, номер шаблона, вариант) для следующего касания: первое, повтор №1, повтор №2…
+    Текст есть у каждой компании: разобранная — по её поводу, не разобранная — общий текст профиля ниши."""
+    return _niches.message(r, m["n"] + 1, _assessment(d, r))
+
+
+def _assessment(d, r) -> dict:
+    return r if r.get("profile") else {"profile": _niches.profile_for(d.get("niche") or "", r.get("rubrics") or "")}
 
 
 def _lead(file, d, r: dict, m: dict) -> dict:
     text, template, variant = _message(d, r, m)
-    demo = _niches.demo_link(r, r if r.get("profile") else
-                             {"profile": _niches.profile_for(d.get("niche") or "", r.get("rubrics") or "")})
+    demo = _niches.demo_link(r, _assessment(d, r))
     ins = r.get("insights") if r.get("profile") else None
     keys = [c.get("key") for c in (_niches.profile_for(d.get("niche") or "", r.get("rubrics") or "")
                                    .get("site_checks") or [])]

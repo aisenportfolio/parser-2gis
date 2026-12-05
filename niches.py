@@ -14,34 +14,29 @@ current()                       — общий экземпляр для про�
 (или по встроенной) и говорим об этом. Когда в новой версии программы встроенный файл новее (version),
 старый файл пользователя сохраняется как niches.v<N>.bak.json и заменяется новым.
 
-В текстах можно писать [[с переменной||без неё]]: первая часть остаётся, если все её переменные непустые,
-иначе вторая (её можно не писать). Так одно и то же сообщение работает и с демо-ссылкой, и без неё.
+Сам текст собирает compose: факты о компании + варианты фраз (parts) + [[с переменной||без неё]].
 """
 import json
 import re
 import shutil
 import threading
 from pathlib import Path
-from urllib.parse import quote
 
-import contacts
+import compose
 import insights
-from lpr import address_name
+from compose import DEMO_VARIABLES, VARIABLES
 
-DEFAULT_SETTINGS = {"follow_up_days": 2, "max_touches": 3, "default_profile": "zapis",
+DEFAULT_SETTINGS = {"follow_up_days": 2, "max_touches": 3, "default_profile": "obshiy",
                     "new_company_months": 12, "new_company_max_reviews": 15}
 _MIN = {"follow_up_days": 0, "max_touches": 1, "new_company_months": 1, "new_company_max_reviews": 1}
-VARIABLES = ("greeting", "name", "company", "city", "rating", "reviews", "reason", "demo_url")
-DEMO_VARIABLES = ("company", "name", "phone", "city", "address", "rating", "reviews")
 _VAR = re.compile(r"\{(\w+)\}")
 _OPENERS = {"default": "общий текст", "no_site": "нет сайта", "site_down": "сайт не открывается",
             "new_no_site": "недавно открылись, сайта нет"}
-_BLOCK = re.compile(r"\[\[(.*?)\]\]", re.S)
 # крайний случай: и файл пользователя, и встроенный не читаются — всё равно есть тексты всех касаний
-_LAST_RESORT = {"settings": DEFAULT_SETTINGS, "profiles": {"zapis": {"title": "Онлайн-запись", "templates": {
-    "1": {"default": "{greeting} Нашёл «{company}» в 2ГИС. Мы делаем удобные сайты с онлайн-записью. "
-                     "Могу показать пример — интересно?"},
-    "2": "{greeting} Напомню о себе: на днях писал про сайт для «{company}». Могу прислать короткий пример — прислать?",
+_LAST_RESORT = {"settings": DEFAULT_SETTINGS, "profiles": {"obshiy": {"title": "Общий", "templates": {
+    "1": {"default": "{greeting} Пишу по поводу «{company}» — нашли вас в 2ГИС. Мы делаем быстрые сайты под телефон "
+                     "с ценами, фото работ и заявкой в один клик. Могу показать пример — интересно?"},
+    "2": "{greeting} Напомню о себе: на днях писали про сайт для «{company}». Могу прислать короткий пример — прислать?",
     "3": "{greeting} Последний раз беспокою по сайту для «{company}». Если неактуально — напишите «нет», "
          "больше не потревожу.",
 }}}}
@@ -78,13 +73,20 @@ class Niches:
     def profile_for(self, niche: str, rubrics: str = "") -> dict:
         """{"id", "title", …настройки профиля}. Сначала ниша сбора, потом рубрики, потом профиль по умолчанию."""
         profiles = self._profiles()
-        niche, rubrics = _norm(niche), _norm(rubrics)
-        for pid, p in profiles.items():
-            if any(_norm(w) and _norm(w) in niche for w in (p.get("match") or {}).get("niches") or []):
-                return self._with_id(pid, p)
+        rubrics = _norm(rubrics)
+        by_niche = []  # «детейлинг + потолки» — у каждой части свой профиль, компанию рассудят рубрики
+        for part in _norm(niche).split("+"):
+            pid = next((pid for pid, p in profiles.items()
+                        if any(_norm(w) and _norm(w) in part for w in (p.get("match") or {}).get("niches") or [])), None)
+            if pid and pid not in by_niche:
+                by_niche.append(pid)
         hits = {pid: sum(bool(_norm(w)) and _norm(w) in rubrics for w in (p.get("match") or {}).get("rubrics") or [])
-                for pid, p in profiles.items()}
+                for pid, p in profiles.items() if pid in by_niche or len(by_niche) < 2}
         best = max(hits, key=hits.get, default=None)
+        if len(by_niche) > 1 and hits[best]:
+            return self._with_id(best, profiles[best])
+        if by_niche:
+            return self._with_id(by_niche[0], profiles[by_niche[0]])
         if best and hits[best]:
             return self._with_id(best, profiles[best])
         pid = self.settings()["default_profile"]
@@ -104,25 +106,11 @@ class Niches:
     def message(self, row: dict, touch_no: int, assessment: dict) -> tuple:
         """Текст касания №touch_no. Первое — по главному поводу из оценки; дальше шаблон с таким номером
         (если его нет — последний). Возвращает (текст, номер шаблона, вариант)."""
-        p = self._profile_of(row, assessment)
-        templates = p.get("templates") or {}
-        nums = sorted(int(k) for k in templates if str(k).isdigit())
-        if not nums:
-            return "", 1, ""
-        n = max([k for k in nums if k <= max(1, touch_no)] or [nums[0]])
-        t = templates[str(n)]
-        triggers = assessment.get("triggers") or []
-        reason = triggers[0][1] if triggers else (assessment.get("reasons") or [""])[0]
-        variant = ""
-        if isinstance(t, dict):
-            variant = next((key for key, _ in triggers if key in t), "default")
-            if variant != "default":
-                reason = next(text for key, text in triggers if key == variant)
-            t = t.get(variant) or next(iter(t.values()), "")
-        return render(t, row, reason=reason, demo_url=demo_url(p.get("demo_url"), row)), n, variant
+        return compose.message(self._profile_of(row, assessment), self._get().get("parts") or {},
+                               touch_no, row, assessment)
 
     def demo_link(self, row: dict, assessment: dict) -> str:
-        return demo_url(self._profile_of(row, assessment).get("demo_url"), row)
+        return compose.demo_url(self._profile_of(row, assessment).get("demo_url"), row)
 
     def opener_title(self, pid: str | None, variant: str | None) -> str:
         """«Запись · жалобы: не дозвониться / не записаться». Пусто — касание записано до п.3 (без варианта)."""
@@ -213,12 +201,12 @@ class Niches:
             shutil.copy2(self._default, self._user)
 
     def _unknown_vars(self) -> list:
-        found = set()
+        shared = self._get().get("parts") or {}
+        found, known = compose.template_vars(shared), set(VARIABLES) | set(shared)
         for p in self._profiles().values():
-            for t in (p.get("templates") or {}).values():
-                for text in (t.values() if isinstance(t, dict) else [t]):
-                    found |= set(_VAR.findall(str(text)))
-        return sorted(found - set(VARIABLES))
+            found |= compose.template_vars(p.get("templates") or {}) | compose.template_vars(p.get("parts") or {})
+            known |= set(p.get("parts") or {})
+        return sorted(found - known)
 
     def _bad_demo(self) -> list:
         """Шаблоны demo_url, по которым ссылка не получится: не http(s) или неизвестные переменные."""
@@ -239,48 +227,6 @@ class Niches:
             for key, cfg in (p.get("pains") or {}).items():
                 out += [f"{pid} / {key}: {x}" for x in insights.bad_patterns((cfg or {}).get("patterns") or [])]
         return out
-
-
-def render(template: str, row: dict, reason: str | None = None, demo_url: str = "") -> str:
-    """Подставить переменные. Неизвестные и пустые убираются, лишние пробелы схлопываются."""
-    name = address_name(row.get("lpr"))
-    values = {
-        "greeting": f"Здравствуйте, {name}!" if name else "Здравствуйте!",
-        "name": name,
-        "company": re.split(r",", row.get("name") or "")[0].strip(),
-        "city": row.get("city") or "",
-        "rating": row.get("rating") if row.get("rating") is not None else "",
-        "reviews": row.get("reviews") if row.get("reviews") is not None else "",
-        "reason": (row.get("reasons") or [""])[0] if reason is None else reason,
-        "demo_url": demo_url or "",
-    }
-    text = _choose_blocks(str(template), values)
-    text = _VAR.sub(lambda m: str(values.get(m.group(1), "")), text)
-    return re.sub(r"[ \t]{2,}", " ", text).strip()
-
-
-def demo_url(template: str | None, row: dict) -> str:
-    """Ссылка на демо: значения подставляются URL-кодированными. Нет шаблона или он не http(s) — пустая строка."""
-    if not template or not re.match(r"https?://", str(template)):
-        return ""
-    phones = contacts.phones(row.get("phone"))
-    values = {
-        "company": re.split(r",", row.get("name") or "")[0].strip(),
-        "name": address_name(row.get("lpr")),
-        "phone": phones[0]["num"] if phones and phones[0].get("num") else "",
-        "city": row.get("city") or "",
-        "address": row.get("address") or "",
-        "rating": row.get("rating") if row.get("rating") is not None else "",
-        "reviews": row.get("reviews") if row.get("reviews") is not None else "",
-    }
-    return _VAR.sub(lambda m: quote(str(values.get(m.group(1), "")), safe=""), str(template))
-
-
-def _choose_blocks(template: str, values: dict) -> str:
-    def pick(m):
-        with_vars, _, without = m.group(1).partition("||")
-        return with_vars if all(str(values.get(v, "")) for v in _VAR.findall(with_vars)) else without
-    return _BLOCK.sub(pick, template)
 
 
 _current = None

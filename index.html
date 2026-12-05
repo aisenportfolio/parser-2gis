@@ -63,6 +63,8 @@ details{margin-top:6px;font-size:12px}summary{cursor:pointer;color:#a99cff}
 .act button{padding:4px 9px;font-size:12px;font-weight:500}
 .act select{width:auto;padding:4px 6px;font-size:12px}
 .note{margin-top:5px;padding:4px 7px;font-size:12px}
+.msg{margin-top:8px;padding:6px 8px;border-left:3px solid #4b3576;background:#171427;border-radius:6px;font-size:12px;line-height:1.45;color:#dcd6f5;white-space:pre-wrap;cursor:pointer;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.msg.open{display:block}.msg b{color:#a99cff;font-weight:600}
 .send{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
 .send button{padding:4px 9px;font-size:12px;font-weight:500}
 .sbtn{display:inline-block;padding:4px 10px;border-radius:8px;font-size:12px;font-weight:600;border:1px solid;white-space:nowrap}
@@ -117,7 +119,9 @@ body{user-select:text;-webkit-user-select:text}
     <input id="city" list="cities" placeholder="Например: Якутск" title="Можно несколько через запятую: Барнаул, Бийск, Новосибирск">
     <label>Ниша (как в поиске 2ГИС)</label>
     <input id="niche" list="niches" placeholder="Например: автомойка" title="Можно несколько через запятую: детейлинг, натяжные потолки">
-    <div class="mute" style="margin-top:4px">Можно несколько городов и ниш через запятую — соберу все пары по очереди, по файлу на каждую. Можно оставить на ночь.</div>
+    <label>+ вторая ниша в тот же список (необязательно)</label>
+    <input id="niche2" list="niches" placeholder="Например: детейлинг" title="Компании обеих ниш соберутся в один список без повторов. То же самое: «автомойка + детейлинг» в поле выше">
+    <div class="mute" style="margin-top:4px">Через запятую — по очереди, по файлу на каждую пару (можно оставить на ночь). Через «+» или во втором поле — две ниши в один общий список.</div>
     <div class="row">
       <div><label>Мин. рейтинг</label><input id="pr_rating" type="number" step="0.1" min="0" max="5" value="0"></div>
       <div><label>Мин. отзывов</label><input id="pr_reviews" type="number" min="0" value="0"></div>
@@ -241,9 +245,12 @@ async function api(path, body) {
   return r.json();
 }
 
+// «детейлинг, мойка» + «полировка» → «детейлинг + полировка, мойка + полировка»: вторая ниша — в тот же список
+const withSecond = (niches, second) => !second.trim() ? niches
+  : (niches.split(/[,;\n]+/).map(n => n.trim()).filter(Boolean).map(n => `${n} + ${second.trim()}`).join(", ") || second.trim());
 $("run").onclick = async () => {
   const body = {
-    city: $("city").value, niche: $("niche").value,
+    city: $("city").value, niche: withSecond($("niche").value, $("niche2").value),
     min_rating: $("pr_rating").value, min_reviews: $("pr_reviews").value,
     limit: $("limit").value, workers: $("workers").value, only_city: $("only_city").checked
   };
@@ -469,7 +476,8 @@ function render() {
       <ul class="why">${(r.reasons || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
       ${quotes ? `<details><summary>Что пишут клиенты</summary>${quotes}</details>` : ""}
       ${r.last_review ? `<div class="mute" style="margin-top:4px">последний отзыв ${esc(r.last_review)} · отвечают на ${r.reply_rate ?? 0}% отзывов</div>` : ""}`);
-    const act = !ok ? "" : `<div class="send">${sendButtons(r)}</div>
+    const msgBox = !r.msg ? "" : `<div class="msg" title="Текст, который уйдёт по кнопке. Нажми, чтобы развернуть или свернуть"><b>${r.next_no > 1 ? "Касание " + r.next_no : "Текст"}:</b> ${esc(r.msg)}</div>`;
+    const act = !ok ? msgBox : `${msgBox}<div class="send">${sendButtons(r)}</div>
       <div class="act"><select class="st" data-id="${esc(r.id)}">${STATUSES.map(([v, t]) => `<option value="${v}" ${(m.status || "new") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
       <span class="tinfo ${m.finished ? "end" : ""}">${touchInfo(m)}${m.finished ? " · серия закончена, ответа нет" : ""}</span></div>
       <input class="note" data-id="${esc(r.id)}" placeholder="Заметка…" value="${esc(m.note || "")}">`;
@@ -552,6 +560,8 @@ $("tb").addEventListener("click", async e => {
     toast(hint + `Записал: касание ${res.lead.mark.n}`);
     return;
   }
+  const mb = e.target.closest(".msg");
+  if (mb) { if (!window.getSelection().toString()) mb.classList.toggle("open"); return; }
   const hb = e.target.closest(".copy-hook");
   if (hb) {
     const r = DATA.items.find(x => x.id === hb.dataset.id);

@@ -54,6 +54,18 @@ def _first_real(patterns, low):
     return None
 
 
+# за что хвалят — для живого первого сообщения («хвалят мастеров и качество»)
+PRAISE = (
+    ("мастеров", re.compile(r"мастер|специалист|ребят|персонал|сотрудник|команд[аеуы]")),
+    ("качество", re.compile(r"качеств|результат|идеальн|на\s+высоте|отличн\w*\s+работ|как\s+нов")),
+    ("вежливость", re.compile(r"вежлив|приветлив|доброжелат|внимательн|отзывчив")),
+    ("аккуратность", re.compile(r"аккуратн|бережн|чистот|чисто\b")),
+    ("скорость", re.compile(r"быстр|оперативн|в\s+срок|вовремя")),
+    ("цены", re.compile(r"(?:цен\w*|стоимост\w*)\s+(?:адекват|приятн|нормальн|доступн|демократ)|недорог|адекватн\w*\s+цен")),
+    ("консультации", re.compile(r"подробно\s+(?:рассказ|объясн|проконсульт)|консультац|всё\s+объясн|все\s+объясн")),
+)
+
+
 def _norm(t):
     return (t or "").lower().replace("ё", "е")
 
@@ -70,6 +82,20 @@ def _quote(text, m, pad=90):
     return ("…" if a else "") + text[a:b].replace("\n", " ").strip() + ("…" if b < len(text) else "")
 
 
+def _sentence(text, m, limit=80):
+    """Предложение с найденной жалобой — коротко, для цитаты в сообщении."""
+    a = max(text.rfind(c, 0, m.start()) for c in ".!?\n") + 1
+    ends = [i for i in (text.find(c, m.end()) for c in ".!?\n") if i != -1]
+    b = min(ends) if ends else len(text)
+    s = text[a:b].strip(" ,;—-()\"«»")
+    if len(s) > limit:  # длинное — берём кусок вокруг совпадения по словам
+        start = max(0, m.start() - a - limit // 2)
+        s = s[start:start + limit]
+        s = s.split(" ", 1)[-1] if start else s
+        s = s.rsplit(" ", 1)[0] + "…"
+    return s[:1].upper() + s[1:] if s else s
+
+
 def compact_reviews(reviews):
     out = []
     for r in reviews:
@@ -83,6 +109,7 @@ def analyze(reviews_c, pains_cfg: dict) -> dict:
     now = datetime.now(timezone.utc)
     pains = {k: [] for k in pains_cfg}
     red, dates, ratings_by_date = [], [], []
+    praise = {name: 0 for name, _ in PRAISE}
     answered = neg = neg_answered = 0
     for rv in reviews_c:
         text, low = rv["t"], _norm(rv["t"])
@@ -99,7 +126,11 @@ def analyze(reviews_c, pains_cfg: dict) -> dict:
         for key, cfg in pains_cfg.items():
             m = _first_real(tuple(cfg.get("patterns") or ()), low)
             if m:
-                pains[key].append({"q": _quote(text, m), "d": rv.get("d"), "r": rv.get("r")})
+                pains[key].append({"q": _quote(text, m), "s": _sentence(text, m),
+                                   "d": rv.get("d"), "r": rv.get("r")})
+        if (rv.get("r") or 5) >= 4:
+            for name, rx in PRAISE:
+                praise[name] += bool(rx.search(low))
         m = RED_IN_REVIEW.search(low)
         if m:
             red.append({"q": _quote(text, m), "d": rv.get("d"), "src": "отзыв"})
@@ -129,6 +160,7 @@ def analyze(reviews_c, pains_cfg: dict) -> dict:
         "neg_total": neg,
         "neg_answered": neg_answered,
         "trend": trend,
+        "praise": [k for k, v in sorted(praise.items(), key=lambda x: -x[1]) if v >= 2][:3],
     }
 
 

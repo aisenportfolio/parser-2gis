@@ -101,7 +101,16 @@ class Scraper:
 
     # ---------- поиск ----------
     async def search(self, page, alias: str, niche: str, max_pages: int = 40):
+        """Все компании по нише. «детейлинг + автомойка» — два поиска в один список, без повторов."""
         firms, seen = [], set()
+        parts = [x.strip() for x in niche.split("+") if x.strip()] or [niche]
+        for part in parts:
+            if len(parts) > 1:
+                self.log(f"Ищу «{part}»…")
+            await self._search_one(page, alias, part, max_pages, firms, seen)
+        return firms
+
+    async def _search_one(self, page, alias, niche, max_pages, firms, seen):
         for n in range(1, max_pages + 1):
             if self.stop_flag:
                 break
@@ -121,7 +130,6 @@ class Scraper:
             self.progress(stage="search", done=n, total=pages)
             if new == 0 or n >= pages:
                 break
-        return firms
 
     # ---------- карточка + отзывы ----------
     async def firm_details(self, page, alias: str, firm_id: str, scrolls: int = 2):

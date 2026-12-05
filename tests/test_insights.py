@@ -153,3 +153,25 @@ class NewCompany(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PraiseAndQuotes(unittest.TestCase):
+    def test_praise_themes_from_good_reviews(self):
+        good = [rv("Отличные мастера, всё сделали качественно", 5), rv("Мастер вежливый, работа качественная", 5),
+                rv("Спасибо мастерам! Быстро и качественно", 4), rv("Ужасно, мастера хамят", 1)]
+        res = assess({"reviews_raw": good, "site": []}, ZAPIS)
+        self.assertEqual(res["insights"]["praise"][:2], ["мастеров", "качество"])
+
+    def test_one_mention_is_not_praise(self):
+        res = assess({"reviews_raw": [rv("Мастер хороший", 5)], "site": []}, ZAPIS)
+        self.assertEqual(res["insights"]["praise"], [])
+
+    def test_short_quote_is_one_sentence(self):
+        text = "Машину сделали хорошо. Но дозвониться невозможно, три дня звонила! В остальном нормально."
+        res = assess({"reviews_raw": [rv(text)], "site": []}, ZAPIS)
+        q = res["insights"]["pains"]["booking"]["quotes"][0]
+        self.assertEqual(q["s"], "Но дозвониться невозможно, три дня звонила")
+        long = "Я " + "очень " * 40 + "не могу дозвониться до администратора " + "никак " * 40
+        q = assess({"reviews_raw": [rv(long)], "site": []}, ZAPIS)["insights"]["pains"]["booking"]["quotes"][0]
+        self.assertLessEqual(len(q["s"]), 82)
+        self.assertIn("дозвониться", q["s"])
