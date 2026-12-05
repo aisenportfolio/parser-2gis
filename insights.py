@@ -5,6 +5,8 @@
 import re
 from datetime import datetime, timezone
 
+from lpr import address_name
+
 ANALYSIS_V = 2  # растёт при изменении формата: старые карточки при дозборе пересобираются
 
 
@@ -194,15 +196,7 @@ def verdict(r):
 
 def hook(r, niche=""):
     """Первое сообщение под главную найденную боль."""
-    from lpr import FIRST_NAMES, PATRONYMIC_RE
-    words = (r.get("lpr") or [{}])[0].get("name", "").split()
-    # обращение: «Имя Отчество» или «Имя», только если имя в именительном падеже
-    i = next((k for k, w in enumerate(words) if w.lower() in FIRST_NAMES), None)
-    first = ""
-    if i is not None:
-        first = words[i]
-        if i + 1 < len(words) and PATRONYMIC_RE.match(words[i + 1]) and words[i + 1].endswith(("ич", "на")):
-            first += " " + words[i + 1]
+    first = address_name(r.get("lpr"))
     hi = f"Здравствуйте, {first}!" if first else "Здравствуйте!"
     name = re.split(r",", r.get("name", ""))[0].strip()
     ins, site = r.get("insights") or {}, r.get("site_check") or {}

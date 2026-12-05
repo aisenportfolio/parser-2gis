@@ -1,25 +1,18 @@
-"""Локальный интерфейс парсера 2ГИС: http://127.0.0.1:8765"""
+"""Локальный интерфейс парсера 2ГИС: http://127.0.0.1:8765
+
+Только маршруты: принять JSON → вызвать модуль → отдать JSON. Логики здесь нет.
+"""
 import asyncio
 import json
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from scraper import CACHE_DIR, Scraper
+import leads
+from paths import RES
+from scraper import Scraper
 
-from paths import DATA, RES
-
-MARKS = DATA / "marks.json"  # статусы и заметки: {id: {"status", "note", "ts", "name"}}
-MARKS_LOCK = threading.Lock()
-
-
-def load_marks():
-    try:
-        return json.loads(MARKS.read_text("utf8"))
-    except Exception:
-        return {}
 PORT = 8765
 STATE = {"running": False, "logs": [], "progress": {}, "captcha": False, "last": None}
 CURRENT = {"scraper": None}
@@ -51,10 +44,7 @@ def run_job(params):
             limit=int(params.get("limit") or 0),
             workers=int(params.get("workers") or 2),
         ))
-        STATE["last"] = f"{res['alias']}__" + __import__("scraper").slug(res["niche"]) + ".json"
-        import cloud
-        if cloud.config():
-            log("Сайт: " + cloud.upload(CACHE_DIR / STATE["last"]))
+        STATE["last"] = res["file"]
     except Exception as e:
         log(f"❌ Ошибка: {e}")
     finally:
@@ -85,57 +75,45 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/status":
             self._json(STATE)
         elif u.path == "/api/results":
-            files = sorted(CACHE_DIR.glob("*__*.json"), key=lambda p: -p.stat().st_mtime)
-            out = []
-            for f in files:
-                try:
-                    d = json.loads(f.read_text("utf8"))
-                    out.append({"file": f.name, "city": d["city"], "niche": d["niche"],
-                                "created": d["created"], "count": len(d["items"])})
-                except Exception:
-                    pass
-            self._json(out)
-        elif u.path == "/api/marks":
-            self._json(load_marks())
+            self._json(leads.files())
+        elif u.path == "/api/today":
+            self._json(leads.today())
+        elif u.path == "/api/config":
+            self._json(leads.config())
         elif u.path == "/api/result":
-            name = Path(parse_qs(u.query).get("file", [""])[0]).name
-            f = CACHE_DIR / name
-            self._json(json.loads(f.read_text("utf8")) if f.exists() else {"error": "нет файла"})
+            d = leads.view(parse_qs(u.query).get("file", [""])[0])
+            self._json(d if d is not None else {"error": "нет файла"})
         else:
             self._json({"error": "not found"}, 404)
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        params = json.loads(self.rfile.read(n) or b"{}")
-        if self.path == "/api/run":
-            if STATE["running"]:
-                return self._json({"error": "Уже идёт сбор"}, 409)
-            if not params.get("city") or not params.get("niche"):
-                return self._json({"error": "Укажи город и нишу"}, 400)
-            STATE.update(running=True, logs=[], progress={}, captcha=False, last=None)
-            threading.Thread(target=run_job, args=(params,), daemon=True).start()
-            self._json({"ok": True})
-        elif self.path == "/api/marks":
-            fid = str(params.get("id") or "")
-            if not fid:
-                return self._json({"error": "нет id"}, 400)
-            with MARKS_LOCK:
-                marks = load_marks()
-                m = {**marks.get(fid, {}), **{k: params[k] for k in ("status", "note", "name") if k in params}}
-                m["ts"] = __import__("time").strftime("%Y-%m-%d %H:%M")
-                if m.get("status", "new") == "new" and not m.get("note"):
-                    marks.pop(fid, None)
-                else:
-                    marks[fid] = m
-                MARKS.write_text(json.dumps(marks, ensure_ascii=False, indent=1), "utf8")
-            self._json({"ok": True})
-        elif self.path == "/api/stop":
-            if CURRENT["scraper"]:
-                CURRENT["scraper"].stop_flag = True
-                log("Останавливаю… (уже собранное сохранится)")
-            self._json({"ok": True})
-        else:
+        try:
+            p = json.loads(self.rfile.read(n) or b"{}")
+            if self.path == "/api/run":
+                return self._run(p)
+            if self.path == "/api/stop":
+                if CURRENT["scraper"]:
+                    CURRENT["scraper"].stop_flag = True
+                    log("Останавливаю… (уже собранное сохранится)")
+                return self._json({"ok": True})
+            if self.path == "/api/touch":
+                return self._json({"lead": leads.touch(p.get("file"), p.get("id"), p.get("channel"))})
+            if self.path == "/api/mark":
+                kw = {k: p[k] for k in ("status", "note") if k in p}
+                return self._json({"lead": leads.mark(p.get("file"), p.get("id"), **kw)})
             self._json({"error": "not found"}, 404)
+        except ValueError as e:  # неверные данные запроса (в т.ч. битый JSON)
+            self._json({"error": str(e)}, 400)
+
+    def _run(self, p):
+        if STATE["running"]:
+            return self._json({"error": "Уже идёт сбор"}, 409)
+        if not p.get("city") or not p.get("niche"):
+            return self._json({"error": "Укажи город и нишу"}, 400)
+        STATE.update(running=True, logs=[], progress={}, captcha=False, last=None)
+        threading.Thread(target=run_job, args=(p,), daemon=True).start()
+        self._json({"ok": True})
 
 
 if __name__ == "__main__":

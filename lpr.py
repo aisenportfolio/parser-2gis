@@ -107,6 +107,18 @@ def summarize(mentions: list[dict]) -> list[dict]:
     return sorted(groups, key=lambda v: -v["count"])
 
 
+def address_name(mentions: list[dict]) -> str:
+    """Как обратиться к ЛПР: «Имя Отчество» или «Имя». Пусто, если имя не в именительном падеже."""
+    words = ((mentions or [{}])[0].get("name") or "").split()
+    i = next((k for k, w in enumerate(words) if w.lower() in FIRST_NAMES), None)
+    if i is None:
+        return ""
+    name = words[i]
+    if i + 1 < len(words) and PATRONYMIC_RE.match(words[i + 1]) and words[i + 1].endswith(("ич", "на")):
+        name += " " + words[i + 1]
+    return name
+
+
 if __name__ == "__main__":
     t = ("Но Руководитель Токарев Алексей устроил цирк. Спасибо директору Ивану! "
          "Хозяин Арсен всегда на месте. С уважением, управляющий Мария.")

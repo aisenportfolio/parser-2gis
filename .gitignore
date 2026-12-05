@@ -5,3 +5,6 @@ build/
 __pycache__/
 *.spec
 cloud.json
+marks.json
+marks.json.bak
+marks.broken-*.json
